@@ -19,7 +19,7 @@
 
 ## 中文
 
-一个轻量的 Chrome 扩展，显示当前 ChatGPT 对话大约用了多少上下文，帮你判断什么时候该换一个新对话。
+一个轻量的 Chrome 扩展，显示当前 ChatGPT 对话大约用了多少上下文 仅此 (不计算载入文件，执行操作)，帮你判断什么时候该换一个新对话。
 
 目前只支持 ChatGPT 网页版（chatgpt.com）。
 
@@ -33,7 +33,7 @@
 - 界面支持中文和英文
 
 ### 安装
-1. 点击本页的 **Code → Download ZIP** (context-meter_github.zip)，然后解压。
+1. 点击本页的 **Code → Download ZIP** (context-meter_v0.2.1.zip)，然后解压。
 2. 在 Chrome 打开 `chrome://extensions`，开启右上角的**开发者模式**。
 3. 点击**加载已解压的扩展程序**，选择包含 `manifest.json` 的文件夹。
 4. 刷新 chatgpt.com。
@@ -53,7 +53,7 @@ OpenAI 的使用条款禁止以自动或程序化方式提取数据或输出内�
 
 ## English
 
-A lightweight Chrome extension that shows roughly how full your current ChatGPT chat is, so you know when to start a new one.
+A lightweight Chrome extension that shows roughly how full your current ChatGPT chat is, text token only (does not include files uploaded, actions performed), so you know when to start a new one.
 
 Currently works on the ChatGPT website (chatgpt.com) only.
 
@@ -67,7 +67,7 @@ Currently works on the ChatGPT website (chatgpt.com) only.
 - English and 中文
 
 ### Install
-1. Click **Code → Download ZIP** (context-meter_github.zip) on this page, then unzip.
+1. Click **Code → Download ZIP** (context-meter_v0.2.1.zip) on this page, then unzip.
 2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the folder containing `manifest.json`.
 4. Refresh chatgpt.com.
