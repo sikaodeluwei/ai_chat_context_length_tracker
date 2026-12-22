@@ -20,7 +20,7 @@
 ## 中文
 
 一个轻量的 Chrome 扩展，显示当前 ChatGPT 对话大约用了多少上下文 仅此 (不计算载入文件，执行操作)，帮你判断什么时候该换一个新对话。
-
+这个工具适合以文字为主的对话。对于涉及大量文件或应用操作（如编辑 Google Slides）的对话，百分比并不可靠。
 目前只支持 ChatGPT 网页版（chatgpt.com）。
 
 ### 功能
@@ -54,7 +54,7 @@ OpenAI 的使用条款禁止以自动或程序化方式提取数据或输出内�
 ## English
 
 A lightweight Chrome extension that shows roughly how full your current ChatGPT chat is, text token only (does not include files uploaded, actions performed), so you know when to start a new one.
-
+Best for text-based chats. For chats with many files or app actions (such as editing Google Slides), the percentage is not reliable.
 Currently works on the ChatGPT website (chatgpt.com) only.
 
 ### Features
