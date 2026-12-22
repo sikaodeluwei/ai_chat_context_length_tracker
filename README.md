@@ -9,6 +9,8 @@
 <img width="776" height="232" alt="image" src="https://github.com/user-attachments/assets/e9ed5c3f-bee9-4053-98b5-2d96e079b883" />
 
 <img width="868" height="238" alt="image" src="https://github.com/user-attachments/assets/78f52c13-9a95-4cf8-afa9-13195054bbb4" />
+<img width="1612" height="394" alt="image" src="https://github.com/user-attachments/assets/41915819-7ef0-4c6a-98bf-33eaec7566ff" />
+<img width="1582" height="508" alt="image" src="https://github.com/user-attachments/assets/b6dc807e-a33e-4427-b601-c9295ecd9bf6" />
 
 [中文](#中文) | [English](#english)
 
