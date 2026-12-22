@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Context Meter",
+  "version": "0.1.0",
+  "description": "Shows roughly how full your ChatGPT chat is, so you know when to hand off.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    { "matches": ["https://chatgpt.com/*"], "js": ["limits.js", "content.js"], "run_at": "document_idle" }
+  ]
+}
