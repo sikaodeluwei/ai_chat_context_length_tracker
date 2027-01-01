@@ -13,26 +13,47 @@ const GEMINI_WINDOWS = { auto: null, Free: 32000, 'AI Plus': 128000, 'AI Pro / U
 const WARN_AT = 60; // yellow
 const DANGER_AT = 80; // red
 
-// Read explicit, visible model controls. Chat text and upgrade offers are not plan signals.
+// Read the selector even when the user has manually chosen a reference window.
+// Never interpret an answer, navigation link, menu option or offer as a selection.
+function modelLabels() {
+  const selectors = '[data-testid*="model-selector"], [data-testid*="model-switcher"], [data-testid="model-picker"], ' +
+    '[data-test-id="model-selector"], [data-test-id="bard-mode-menu-button"], [data-test-id="model-switcher"], ' +
+    '#page-header button, main header button, form button[aria-haspopup], button[aria-label*="model" i], button[aria-label*="模型"]';
+  const labels = [];
+  for (const el of document.querySelectorAll(selectors)) {
+    if (!visibleControl(el)) continue;
+    for (const value of [el.innerText, el.getAttribute('aria-label')]) {
+      const label = value?.trim();
+      if (label && label.length <= 100 && !labels.includes(label)) labels.push(label);
+    }
+  }
+  return labels;
+}
+
+function visibleControl(el) {
+  return !el.closest(Site.turn + ', nav, aside, [hidden], [aria-hidden="true"], [role="menu"], [role="dialog"], [role="listbox"]') &&
+    el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+}
+
 function detectReference(settings) {
   const autoMode = settings.mode === 'auto';
   let mode = autoMode ? null : settings.mode;
   let plan = settings.plan;
   const gemini = Site.id === 'gemini';
-  if (gemini) mode = Site.id;
-  if ((autoMode && !gemini) || plan === 'paid' || plan === 'auto') {
-    const controls = gemini
-      ? '[data-test-id="plan-badge"], [data-test-id="subscription-badge"], [data-testid="plan-badge"], header [aria-label*="Google AI"]'
-      : '[data-testid*="model-selector"], [data-testid*="model-switcher"], [data-testid="model-picker"], #page-header button, main header button, form button[aria-haspopup], button[aria-label*="model" i]';
-    for (const el of document.querySelectorAll(controls)) {
-      if (el.closest(Site.turn + ', nav, aside, [hidden], [aria-hidden="true"], [role="menu"], [role="dialog"]') ||
-          !el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
-      const name = (el.innerText || el.getAttribute('aria-label') || '').trim();
-      if (!name || name.length > 100) continue;
-      if (gemini) {
-        const badge = name.match(/^(?:Google )?AI (Plus|Pro|Ultra)$/i);
-        if (badge) plan = /^plus$/i.test(badge[1]) ? 'AI Plus' : 'AI Pro / Ultra';
-      } else if (Site.gpt) {
+  const labels = modelLabels();
+  if (gemini) {
+    mode = Site.id;
+    if (plan === 'auto') {
+      const badges = '[data-test-id="plan-badge"], [data-test-id="subscription-badge"], [data-testid="plan-badge"], header [aria-label*="Google AI"]';
+      for (const el of document.querySelectorAll(badges)) {
+        if (!visibleControl(el)) continue;
+        const badge = (el.innerText || el.getAttribute('aria-label') || '').trim().match(/^(?:Google )?AI (Plus|Pro|Ultra)$/i);
+        if (badge) { plan = /^plus$/i.test(badge[1]) ? 'AI Plus' : 'AI Pro / Ultra'; break; }
+      }
+    }
+  } else if (autoMode || plan === 'paid') {
+    for (const name of labels) {
+      if (Site.gpt) {
         if (/\binstant\b|即时|即時/i.test(name)) mode = 'instant';
         else if (/\b(thinking|reasoning)\b|思考|\d(?:\.\d)?\b.*(\bmedium\b|\bhigh\b|\bpro\b|中|高)/i.test(name)) mode = 'thinking';
       } else {
@@ -49,9 +70,9 @@ function detectReference(settings) {
         }
         break;
       }
-      if (gemini ? plan !== 'auto' : mode) break;
+      if (mode) break;
     }
   }
   const limit = Site.gpt ? LIMITS[plan][mode || 'instant'] : Site.windows[plan];
-  return { mode, plan, limit };
+  return { mode, plan, limit, labels };
 }

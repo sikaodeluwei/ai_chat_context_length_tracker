@@ -38,7 +38,9 @@ const Meter = (() => {
     return Number.isSafeInteger(bytes) ? bytes : null;
   }
 
-  const plain = /^(txt|md|mdx|csv|tsv|jsonl?|log|xml|html?|css|[jt]sx?|[cm]js|py|java|sql|ya?ml|toml|sh|ps1|c|cpp|h|hpp|go|rs|kt|rb|php|swift|srt|vtt)$/i;
+  const prose = /^(txt|md|mdx|rst|srt|vtt|text|markdown)$/i;
+  const code = /^(html?|css|[jt]sx?|[cm]js|py|java|sql|sh|ps1|c|cpp|h|hpp|go|rs|kt|rb|php|swift|cs|lua|r|scala|dart|vue|svelte)$/i;
+  const data = /^(csv|tsv|jsonl?|ndjson|log|xml|ya?ml|toml|ini)$/i;
   const picture = /^(png|jpe?g|gif|webp|heic|avif|bmp)$/i;
   const filename = '.truncate.font-semibold:has(+ .truncate.text-token-text-secondary)';
   const cardSelector = '[data-testid="file-thumbnail"], [data-testid="file-preview"], [data-testid="attachment"], ' +
@@ -84,9 +86,14 @@ const Meter = (() => {
         add('sized');
         add('fileBytes', bytes);
       }
-      if (plain.test(ext)) {
+      const kind = prose.test(ext) ? 'prose' : code.test(ext) ? 'code' : data.test(ext) ? 'data' : null;
+      if (kind) {
         add('plain');
-        if (bytes) add('plainBytes', bytes);
+        if (bytes !== null) {
+          add('estimatedFiles');
+          add('plainBytes', bytes);
+          if (kind !== 'prose') add(kind + 'Bytes', bytes);
+        }
       }
     }
     for (const img of el.querySelectorAll('img[src^="blob:"], img[data-testid="uploaded-image"]')) {
@@ -141,18 +148,56 @@ const Meter = (() => {
     return entry.reading;
   }
 
+  // UTF-8 bytes per token [minimum, median, maximum] by reference and file
+  // type. Reproduce with tools/file-benchmark.py. Observed extremes are
+  // scenarios, not guaranteed bounds on unseen files.
+  const densities = {
+    chatgpt:  { prose: [2.6, 4.1, 8.2], code: [3.5, 3.9, 4.4], data: [1.7, 3.1, 5.1] },
+    claude:   { prose: [2.1, 2.8, 5.4], code: [2.0, 2.5, 2.9], data: [1.5, 2.3, 3.7] },
+    claude46: { prose: [2.2, 3.3, 5.6], code: [2.7, 3.2, 3.6], data: [1.5, 2.4, 4.2] },
+    gemini:   { prose: [2.3, 4.6, 9.9], code: [2.9, 3.2, 3.8], data: [1.0, 2.6, 4.3] },
+  };
+
+  function fileEstimate(bytes, kind, mode) {
+    const reference = Site.id === 'claude' && mode === '4.6' ? 'claude46' : Site.id;
+    const rates = densities[reference][kind];
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || !Array.isArray(rates)) return null;
+    const [min, median, max] = rates;
+    const floor = bytes ? 1 : 0;
+    return {
+      tokens: Math.max(floor, Math.round(bytes / median)),
+      low: Math.max(floor, Math.floor(bytes / max)),
+      high: Math.ceil(bytes / min),
+    };
+  }
+
   function summarize(turns, mode) {
-    const sum = { tokens: 0, bytes: 0, files: 0, images: 0, tools: 0 };
+    const sum = { tokens: 0, bytes: 0, files: 0, images: 0, tools: 0, estimatedFiles: 0, plainBytes: 0 };
     for (const turn of Object.values(turns)) {
       for (const [key, value] of Object.entries(turn)) sum[key] = (sum[key] || 0) + value;
+      // Older caches know only combined bytes. At least one text file was
+      // sized, but any other unsized cards may be plain or binary.
+      if (turn.plainBytes && turn.estimatedFiles == null) {
+        sum.estimatedFiles += Math.max(1, (turn.plain || 0) - (turn.files - turn.sized));
+      }
     }
     if (mode === '4.6') sum.tokens = sum.claude46 ?? sum.tokens;
-    // Conditional scenario: the whole plain-text file at this chat's UTF-8
-    // bytes/token ratio. Binary and compressed file sizes are never converted.
-    if (sum.plainBytes && sum.bytes) sum.fileTokens = Math.round(sum.plainBytes * sum.tokens / sum.bytes);
-    if (sum.fileTokens || sum.measured) {
-      const base = sum.tokens + (sum.fileTokens || 0);
-      sum.scenario = [base + (sum.low || 0), base + (sum.high || 0)];
+    sum.unestimatedFiles = sum.files - sum.estimatedFiles;
+    sum.fileTokens = sum.fileLow = sum.fileHigh = 0;
+    if (sum.plainBytes) {
+      const code = sum.codeBytes || 0, data = sum.dataBytes || 0;
+      const sizes = { prose: sum.plainBytes - code - data, code, data };
+      for (const [kind, bytes] of Object.entries(sizes)) {
+        if (!bytes) continue;
+        const estimate = fileEstimate(bytes, kind, mode);
+        if (!estimate) continue;
+        sum.fileTokens += estimate.tokens;
+        sum.fileLow += estimate.low;
+        sum.fileHigh += estimate.high;
+      }
+    }
+    if (sum.estimatedFiles || sum.measured) {
+      sum.scenario = [sum.tokens + sum.fileLow + (sum.low || 0), sum.tokens + sum.fileHigh + (sum.high || 0)];
     }
     return sum;
   }
@@ -183,5 +228,5 @@ const Meter = (() => {
     return { group, texts, tools, textBaseline, toolBaseline, ratio: Math.max(textRatio, toolRatio), byTools: toolRatio > textRatio };
   }
 
-  return { measure, summarize, comparison };
+  return { measure, summarize, comparison, fileEstimate };
 })();

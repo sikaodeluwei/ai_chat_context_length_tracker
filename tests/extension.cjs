@@ -116,7 +116,7 @@ test('text estimates, unknown usage and handoff in an isolated Chrome profile', 
     document.querySelector('article').innerHTML = '<div data-testid="tool-call">Edited slides</div>';
   });
   await unknown.waitFor();
-  await page.locator('select').last().selectOption('zh');
+  await page.getByRole('combobox', {name:'Language'}).selectOption('zh');
   await page.getByText('总用量未知').waitFor();
   await page.getByRole('button', { name: '生成交接提示' }).waitFor();
 
@@ -162,10 +162,11 @@ test('tokenizer agrees with tiktoken and the same turn can shrink or acquire upl
   });
   await page.getByText('Total usage unknown').waitFor();
   await page.getByText('Files 2 · Plain text 1 · Known sizes 2/2 ≈ 13,048 B').waitFor();
-  await page.getByText(/read in full ≈ 2,000 tokens/).waitFor();
+  await page.getByText(/read in full ≈ 2,683 tokens/).waitFor();
+  await page.getByText('Files without an estimate 1/2').waitFor();
   await page.getByText('Tool indicators 1').waitFor();
   await page.getByText('308 / 1,229 tokens').waitFor();
-  await page.getByText('Text plus these estimates ≈ 2,310–3,231 tokens').waitFor();
+  await page.getByText('Text plus these estimates ≈ 1,651–5,462 tokens').waitFor();
   await page.getByText('Count whole chat').click();
   await page.getByText('Recount').waitFor();
   await page.getByText('Tool indicators 1').waitFor();
@@ -368,4 +369,73 @@ test('upgrading preserves manual choices and excludes chat text, drafts and file
   assert.equal(saved['full:example'].tokens, 300);
   assert.equal(saved['gemini.settings'].plan, 'AI Plus');
   assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_|98765/);
+});
+
+test('estimates a text upload with no surrounding chat and uses only a visible model for pricing', async t => {
+  const page = await openChat(t, '', 'https://chatgpt.com/c/files', `
+    <header id="page-header"><button>6.2 Sol High</button><button hidden>GPT-6.3 Astra</button></header>
+    <article data-turn-key="m"><div data-testid="attachment" data-file-name="notes.md" data-file-size="11000"></div></article>`);
+  await page.getByText('Details', {exact: true}).click();
+  await page.getByText('Counted text 0 tokens').waitFor();
+  await page.getByText('2,683 tokens (1,341–4,231)').waitFor();
+  await page.getByText('Detected GPT-6.2 Sol · Reasoning effort high').waitFor();
+  await page.getByText('Input $2 / Output $10 USD per 1M tokens').waitFor();
+  await page.getByText('as one input ≈ $0.002682–$0.008462').waitFor();
+  await page.getByText('File and reasoning calculator').click();
+  await page.getByLabel('Example reasoning tokens').fill('5000');
+  await page.getByText('Extra output cost ≈ $0.05').waitFor();
+  await page.getByLabel('Try a file size').fill('11');
+  await page.getByText('≈ 2,683 tokens (1,341–4,231)', { exact: true }).waitFor();
+  await page.getByText('Counted text 0 tokens').waitFor();
+  await page.locator('#page-header button').first().evaluate(el => { el.textContent = 'GPT-6.3 Astra'; });
+  await page.getByText('Extra output cost ≈ $0.2').waitFor();
+  await page.evaluate(() => {
+    document.querySelector('#page-header').remove();
+    document.querySelector('article').innerHTML = '<button data-testid="model-selector">GPT-6.2 Sol</button>hello world';
+  });
+  await page.getByText('Choose an exact model').waitFor();
+  assert.equal(await page.getByLabel('Example reasoning tokens').isDisabled(), true);
+  await page.getByLabel('Pricing model').selectOption('GPT-6.2 Sol');
+  await page.getByText('Manual pricing GPT-6.2 Sol').waitFor();
+  await page.getByText('Extra output cost ≈ $0.05').waitFor();
+  await page.evaluate(() => {
+    history.pushState({}, '', '/c/another');
+    document.querySelector('article').outerHTML = '<article data-turn-key="new">hello world</article>';
+  });
+  await page.getByText('Details', {exact:true}).click();
+  await page.getByText('Choose an exact model').waitFor();
+  await page.getByText('File and reasoning calculator').click();
+  assert.equal(await page.getByLabel('Example reasoning tokens').inputValue(), '1000');
+  assert.equal(await page.getByLabel('Try a file size').inputValue(), '');
+});
+
+test('rates respond to the model independently of the chosen window and to long prompts', async t => {
+  const page = await openChat(t, '', 'https://claude.ai/chat/test', `
+    <button data-testid="model-selector">Claude Haiku 5.5</button>
+    <div data-testid="user-message" data-turn-key="one">hello world</div>`);
+  await page.locator('select').first().selectOption('500K');
+  await page.locator('select').nth(1).selectOption('4.7+');
+  await page.getByText('Details', {exact:true}).click();
+  await page.getByText('Input $0.1 / Output $0.5 USD per 1M tokens').waitFor();
+  await page.locator('[data-turn-key]').evaluate(el => { el.textContent = 'abc '.repeat(70000); });
+  await page.getByText('Input $0.5 / Output $2.5 USD per 1M tokens · Long input rates').waitFor();
+  await page.locator('[data-testid="model-selector"]').evaluate(el => { el.textContent = 'Opus 5.6'; });
+  await page.getByText('Input $4 / Output $20 USD per 1M tokens').waitFor();
+  await page.getByText('Reference window 500,000').waitFor();
+});
+
+test('a Gemini subscription badge cannot select an API price', async t => {
+  const page = await openChat(t, '', 'https://gemini.google.com/app/test', `
+    <header><button data-test-id="bard-mode-menu-button">Pro</button><span data-test-id="plan-badge">AI Pro</span></header>
+    <user-query>Gemini Carbon</user-query>`);
+  await page.getByText('Details', {exact: true}).click();
+  await page.getByText('Choose an exact model').waitFor();
+  await page.locator('header button').evaluate(el => { el.textContent = 'Gemini Neon Medium'; });
+  await page.getByText('Detected Gemini Neon · Reasoning effort medium').waitFor();
+  await page.getByText('Input $3 / Output $15 USD per 1M tokens').waitFor();
+  await page.getByRole('combobox', {name: 'Language'}).selectOption('zh');
+  await page.getByText('实际推理用量未知').waitFor();
+  await page.getByText('试算文件和推理费用').click();
+  await page.getByLabel('假设推理 token 数').fill('2000');
+  await page.getByText('这部分输出费用约 $0.03').waitFor();
 });

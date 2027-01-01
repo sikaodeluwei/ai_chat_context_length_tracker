@@ -27,10 +27,21 @@ A [connected app can fill a chat](https://help.openai.com/en/articles/20001639-w
 
 Open **Details** to see which inputs were detected.
 
-- **Files** shows the number of file cards and how many have a known size. For recognized plain-text formats, the example assumes the entire file was read at the same UTF-8 bytes per token as the visible conversation. PDF, Office and archive sizes do not tell us their token counts. The extension never opens uploads.
+- **Files** shows how many attachments have a visible size. For supported text files, the meter estimates what it would take to read them in full, even when the message has no other text. It uses different UTF-8 bytes per token for prose, code and structured data. The range reflects [80 calibration samples](docs/accuracy.md#file-size-estimates) and can miss unusual files. PDFs, Office documents, archives and files without a size are listed as unestimated. The extension never opens uploads.
+- When the site hides a size, open **Details → File and reasoning calculator**. Enter the size and choose the units and type. This standalone preview leaves the recorded count unchanged.
 - **Images** gives two reference scenarios for loaded previews. These use [GPT-6 Astra detail settings](https://developers.openai.com/api/docs/guides/images-vision), [Claude standard and high resolution](https://platform.claude.com/docs/en/build-with-claude/vision) or [Gemini low and high budgets](https://ai.google.dev/gemini-api/docs/media-resolution). The websites may use different settings.
 - **Text plus these estimates** adds the visible text, sized text files and measured images under those assumptions. An early reminder appears if the higher example reaches 60% of a known window. The range describes two scenarios. Actual usage can fall outside both.
 - **Tool indicators** counts visible tool elements. One element may represent several operations. The meter assigns no token cost to hidden results.
+
+### Model and reasoning prices
+
+**Details** shows the model and effort when an explicit label is visible. Generic labels such as Auto or Pro do not identify an API model. In **File and reasoning calculator** you can choose a model for comparison and change the example reasoning token count. These choices reset when you switch chats and do not change the selected context window.
+
+The meter prices the counted conversation as one uncached text input at [standard API rates](pricing.js). The file scenario includes text files with known sizes when **Files or apps** is active. Drafts, images, tools, hidden instructions, cache discounts and prior requests are excluded. Longer inputs can cross a price threshold. A range can span two price tiers.
+
+Thinking tokens use the output rate. Effort, elapsed time and prices cannot reveal the actual reasoning count. The example starts at 1,000 tokens and never changes the context meter. These prices are hypothetical API comparisons. Web subscription fees and usage limits are separate.
+
+Rates were checked on 2027-01-01 against [OpenAI](https://developers.openai.com/api/docs/pricing), [Claude](https://platform.claude.com/docs/en/about-claude/pricing) and [Gemini](https://aistudio.google.com/docs/pricing). See [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning) and [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/pricing) for billing details. The table is bundled locally. Changes to pricing require a new version.
 
 ### Use past chats for earlier warnings
 
@@ -94,10 +105,19 @@ Context Meter 是一款支持 **ChatGPT、Claude 和 Gemini** 的浏览器扩展
 
 打开 **明细** 可查看识别结果。
 
-- **文件** 显示附件数量和已知大小。纯文本文件按当前对话每个 token 对应的 UTF-8 字节数估算，假设文件被完整读取。PDF、Office 文档和压缩包只统计可见大小。扩展不会打开文件。
+- **文件** 显示附件数量和已知大小。即使没有消息正文，也可以根据文件大小粗估读入全文所需的 token。文章、代码和结构化数据分别使用不同的换算率。范围来自 [80 份校准样本](docs/accuracy.md#file-size-estimates)，实际结果可能超出范围。PDF、Office 文档、压缩包和未知大小的文件单列为未估算。扩展不会打开附件。
+- 网站未显示文件大小时，可以在 **明细 → 试算文件和推理费用** 中输入大小、单位和内容类型。此预览单独显示，不计入对话。
 - **图片** 根据预览图及各平台 API 的两种分辨率或预算举例。网页版实际使用的模型、分辨率和精度可能不同。
 - **文字加上述估算值** 包括已统计的文字、已知大小的纯文本文件和已知尺寸的图片。若较高的估算值达到已知窗口的 60%，会提前提示交接。两个示例之间的范围不代表实际用量的上下限。
 - **工具活动标记** 统计页面上可识别的工具元素。一个标记可能对应多次操作。隐藏的工具返回内容无法计量。
+
+### 模型与推理价格
+
+**明细** 根据网页的模型选择器识别具体模型与推理强度。只有 Auto 或 Pro 等信息时，不会猜测价格。可在 **试算文件和推理费用** 中手动选择计价模型、修改示例推理 token 数。切换对话会清空这些选择，计价模型不会改变上下文窗口设置。
+
+按已统计的文字作为一次未缓存输入，使用[标准 API 价格](pricing.js)试算。勾选文件模式后，还会包含已知大小的文本文件估算。实际网页订阅费用与额度另计。试算不包括草稿、图片、工具、隐藏指令、缓存优惠或之前的请求。较长输入可能跨越价格档位。
+
+推理按输出 token 单价试算。模型、推理强度和耗时无法确定实际推理用量。默认的 1,000 个 token 仅作示例，不计入上下文用量。价格表于 2027 年 1 月 1 日核对，随扩展版本更新。
 
 ### 用已满对话提前提醒
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Context Meter",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Estimate visible text in ChatGPT, Claude and Gemini locally and prepare a handoff before moving to a new chat.",
   "permissions": ["storage"],
   "content_scripts": [
@@ -17,7 +17,7 @@
     },
     {
       "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
-      "js": ["limits.js", "sites.js", "tokens.js", "estimator.js", "storage.js", "content.js"],
+      "js": ["limits.js", "sites.js", "tokens.js", "estimator.js", "storage.js", "pricing.js", "content.js"],
       "run_at": "document_idle"
     }
   ]

@@ -15,7 +15,7 @@ async function fixture(t, id, html = '') {
   await page.setContent(html);
   await page.evaluate(id => {
     window.Site = { id, text: () => 'hello world', turn: '[data-testid="user-message"]' };
-    window.Tokens = { [id]: () => id === 'claude' ? { tokens: 4, claude46: 2 } : 2 };
+    window.Tokens = { [id]: text => id === 'claude' ? { tokens: 4, claude46: 2 } : text ? 2 : 0 };
   }, id);
   await page.addScriptTag({ path: path.join(process.env.CONTEXT_METER_ROOT || path.resolve(__dirname, '..'), 'estimator.js') });
   return page;
@@ -34,13 +34,45 @@ test('ChatGPT skips controls and hidden duplicates and counts nested metadata on
     '<div data-testid="tool-call"><div data-testid="tool-result"></div></div>' +
     '<button data-testid="tool-call-button">run</button></article>');
   const first = await measure(page);
-  assert.deepEqual(first, { tokens: 2, bytes: 11, files: 2, sized: 2, fileBytes: 2334, plain: 1, plainBytes: 1100, tools: 1 });
+  assert.deepEqual(first, { tokens: 2, bytes: 11, files: 2, sized: 2, fileBytes: 2334, plain: 1, plainBytes: 1100, estimatedFiles: 1, tools: 1 });
   await page.locator('#extra').evaluate(el => { el.style.display = 'block'; });
   const updated = await measure(page);
   assert.equal(updated.sized, 3);
   assert.equal(updated.fileBytes, first.fileBytes);
   const sum = await page.evaluate(turn => Meter.summarize({ turn }), updated);
-  assert.deepEqual(sum.scenario, [202, 202]);
+  assert.equal(sum.estimatedFiles, 2);
+  assert.equal(sum.unestimatedFiles, 1);
+  assert.deepEqual(sum.scenario, [136, 426]);
+});
+
+test('file-only chats use per-format byte rates, independently of surrounding text', async t => {
+  const page = await fixture(t, 'chatgpt', '<article>' +
+    '<div data-file-name="file.py" data-file-size="3900"></div>' +
+    '<div data-file-name="rows.csv" data-file-size="3100"></div>' +
+    '<div data-file-name="prose.txt" data-file-size="4100"></div>' +
+    '<div data-file-name="unknown.md"></div>' +
+    '<div data-file-name="deck.pptx" data-file-size="1234567"></div></article>');
+  const [alone, mixed] = await page.evaluate(() => {
+    Site.text = () => '';
+    const file = Meter.measure(document.querySelector('article'));
+    return [Meter.summarize({file}), Meter.summarize({file, chat: {tokens: 11, bytes: 13, low: 2, high: 10, measured: 1}})];
+  });
+  assert.equal(alone.tokens, 0);
+  assert.equal(alone.fileTokens, 3000);
+  assert.equal(alone.estimatedFiles, 3);
+  assert.equal(alone.unestimatedFiles, 2);
+  assert.equal(mixed.fileTokens, alone.fileTokens);
+  assert.deepEqual(mixed.scenario, [alone.fileLow + 13, alone.fileHigh + 21]);
+});
+
+test('legacy known text size uses the selected Claude reference, unsupported manual files stay unknown', async t => {
+  const page = await fixture(t, 'claude');
+  const result = await page.evaluate(() => {
+    const old = { file: { tokens: 0, bytes: 0, plain: 1, sized: 1, plainBytes: 3300, files: 1 } };
+    return [Meter.summarize(old, '4.6').fileTokens, Meter.summarize(old, '4.7+').fileTokens,
+      Meter.fileEstimate(1000, 'pdf'), Meter.fileEstimate(-1, 'code')];
+  });
+  assert.deepEqual(result, [1000, 1179, null, null]);
 });
 
 test('Gemini reads nested labels and split extensions without guessing a size from a filename', async t => {

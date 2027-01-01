@@ -13,7 +13,7 @@ Use Node.js 22 or newer. The tests use a disposable browser profile and supply H
 ```sh
 npm install --ignore-scripts --no-save --package-lock=false playwright@1.62.1
 npx playwright install chromium
-node --test --test-concurrency=1 tests/extension.cjs tests/extraction.cjs tests/estimator.cjs
+node --test --test-concurrency=1 tests/extension.cjs tests/extraction.cjs tests/estimator.cjs tests/pricing.cjs
 ```
 
 The integration tests exercise the full unpacked extension. Set `CONTEXT_METER_ROOT` to the absolute directory of an extracted package to test it instead. For the Chromium integration tests only, set `METER_BROWSER=msedge` to try a local Edge installation that permits loading unpacked extensions.

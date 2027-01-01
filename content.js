@@ -6,7 +6,10 @@
         handoff: '生成交接提示', auto: '自动', instant: '即时', thinking: '思考', guess: '（模式未知，按即时计算）',
         copied: '无法写入输入框，已复制到剪贴板', files: '百分比仅计已显示的文字', details: '明细', hide: '收起',
         visible: '已统计文字', window: '参考窗口', uploads: '文件', plain: '纯文本', knownSize: '已知大小',
-        whole: '已知大小的纯文本若全部读入，按本对话估算', images: '图片', pixels: '已知尺寸', scenarios: '按图片尺寸估算（低 / 高精度）',
+        whole: '按大小粗估整份文本文件', skipped: '未估算的文件', trySize: '按文件大小试算', size: '文件大小', unit: '单位', kind: '内容类型', prose: '文章', code: '代码', data: '结构化数据',
+        standalone: '仅供试算，不计入对话。', compare: 'API 价格参考', chooseRate: '请选择具体模型', rateModel: '计价模型', inputRate: '输入', outputRate: '输出', perM: '美元 / 百万 token', effort: '推理强度',
+        ifInput: '已统计文字作为一次输入', ifFiles: '已统计文字与可估算文本文件作为一次输入', unknownReasoning: '实际推理用量未知', reasonExample: '假设推理 token 数', reasonCost: '这部分输出费用约',
+        basis: '仅比较标准 API 文本价格，未计缓存、图片和工具，不代表网页账单。', manualRate: '手动计价', autoRate: '识别到', longRate: '长输入费率', more: '试算文件和推理费用', images: '图片', pixels: '已知尺寸', scenarios: '按图片尺寸估算（低 / 高精度）',
         tools: '工具活动标记', hidden: '无法测量隐藏内容和工具返回的数据。',
         scenario: '文字加上述估算值', caution: '仅供参考，实际用量可能超出此范围。', uploadWarn: '若读入这些内容，建议提前交接',
         record: '标记已达对话上限', undo: '撤销标记', only: '仅在 ChatGPT 提示本对话已达长度上限时标记。',
@@ -17,7 +20,10 @@
         handoff: 'Handoff prompt', auto: 'Auto', instant: 'Instant', thinking: 'Thinking', guess: '(mode unknown, using Instant)',
         copied: 'Could not fill the box, so it was copied', files: 'Percentages count visible text only', details: 'Details', hide: 'Hide',
         visible: 'Counted text', window: 'Reference window', uploads: 'Files', plain: 'Plain text', knownSize: 'Known sizes',
-        whole: 'Text files with known sizes, if read in full', images: 'Images', pixels: 'Dimensions known', scenarios: 'Image examples (low / high detail)',
+        whole: 'Rough estimate for text files read in full', skipped: 'Files without an estimate', trySize: 'Try a file size', size: 'File size', unit: 'Units', kind: 'Content type', prose: 'Prose', code: 'Code', data: 'Structured data',
+        standalone: 'Separate preview. Excluded from the chat count.', compare: 'API reference', chooseRate: 'Choose an exact model', rateModel: 'Pricing model', inputRate: 'Input', outputRate: 'Output', perM: 'USD per 1M tokens', effort: 'Reasoning effort',
+        ifInput: 'Counted text as one input', ifFiles: 'Counted text and estimated text files as one input', unknownReasoning: 'Actual reasoning usage unknown', reasonExample: 'Example reasoning tokens', reasonCost: 'Extra output cost ≈',
+        basis: 'Standard API text comparison only. Excludes caching, images and tools. Web subscriptions are separate.', manualRate: 'Manual pricing', autoRate: 'Detected', longRate: 'Long input rates', more: 'File and reasoning calculator', images: 'Images', pixels: 'Dimensions known', scenarios: 'Image examples (low / high detail)',
         tools: 'Tool indicators', hidden: 'Hidden instructions and data returned by apps cannot be measured.',
         scenario: 'Text plus these estimates', caution: 'Actual usage can fall outside this estimate.', uploadWarn: 'Consider handoff if these uploads were included',
         record: 'Mark chat as full', undo: 'Undo full mark', only: 'Only mark a chat if ChatGPT reported its length limit.',
@@ -100,6 +106,10 @@
     copiedUntil = 0;
     panel.hidden = true;
     manual.hidden = true;
+    calculator.open = false;
+    priceSel.value = '';
+    sizeInput.value = '';
+    reasonInput.value = '1000';
     draftInput = null;
   };
 
@@ -306,7 +316,51 @@
   const draftBtn = make('button', control);
   const draftRow = make('div', row + 'margin-top:8px;');
   draftRow.append(draftBtn, draftLine);
-  panel.append(breakdown, draftRow, actions, manual);
+  const priceText = make('div', 'margin-top:5px;white-space:pre-line;font-variant-numeric:tabular-nums;color:#99f6e4;');
+  const calculator = make('details', 'margin-top:8px;border-top:1px solid #455569;padding-top:6px;');
+  const summary = make('summary', 'cursor:pointer;color:#dbeafe;');
+  const priceRow = make('div', row + 'margin-top:8px;');
+  const priceSel = make('select', control);
+  priceSel.append(new Option('', ''), ...Pricing.models.map(model => new Option(model, model)));
+  const sizeRow = make('div', row + 'margin-top:8px;');
+  const sizeInput = make('input', control + 'width:92px;');
+  sizeInput.type = 'number';
+  sizeInput.min = '0';
+  sizeInput.step = 'any';
+  const units = make('select', control);
+  for (const [name, scale] of Object.entries({ B: 1, KB: 1000, MB: 1000000, KiB: 1024, MiB: 1048576 })) {
+    units.append(new Option(name, String(scale)));
+  }
+  units.value = '1000';
+  const kindSel = make('select', control);
+  for (const kind of ['prose', 'code', 'data']) kindSel.append(new Option('', kind));
+  const reasonInput = make('input', control + 'width:98px;');
+  reasonInput.type = 'number';
+  reasonInput.min = '0';
+  reasonInput.value = '1000';
+  const reasonLabel = make('label', row);
+  const reasonCaption = make('span');
+  reasonLabel.append(reasonCaption, reasonInput);
+  const modelLabel = make('label', row);
+  const modelCaption = make('span');
+  modelLabel.append(modelCaption, priceSel);
+  const sizeLabel = make('label', row);
+  const sizeCaption = make('span');
+  sizeLabel.append(sizeCaption, sizeInput);
+  const reasonResult = make('span', 'color:#99f6e4;');
+  const sizeResult = make('span', 'color:#99f6e4;');
+  const disclaimer = make('div', 'color:#c7cbd1;margin-top:5px;');
+  priceRow.append(modelLabel, reasonLabel, reasonResult);
+  sizeRow.append(sizeLabel, units, kindSel, sizeResult);
+  calculator.append(summary, priceRow, sizeRow, disclaimer);
+  panel.append(breakdown, priceText, draftRow, actions, calculator, manual);
+  calculator.addEventListener('input', () => showPrice(state()));
+  calculator.addEventListener('toggle', () => {
+    if (calculator.open) {
+      position();
+      panel.scrollTop = panel.scrollHeight;
+    }
+  });
   const track = make('div', 'width:64px;height:6px;background:#555;border-radius:3px;overflow:hidden;');
   const fill = make('div', 'height:100%;width:0;');
   track.append(fill);
@@ -357,6 +411,16 @@
     modeSel.setAttribute('aria-label', T.family);
     langSel.setAttribute('aria-label', T.lang);
     draftBtn.textContent = T.draft;
+    summary.textContent = T.more;
+    priceSel.options[0].textContent = T.auto;
+    modelCaption.textContent = T.rateModel;
+    reasonCaption.textContent = T.reasonExample;
+    sizeCaption.textContent = T.trySize;
+    sizeInput.placeholder = T.size;
+    units.setAttribute('aria-label', T.unit);
+    kindSel.setAttribute('aria-label', T.kind);
+    for (const o of kindSel.options) o.textContent = T[o.value];
+    disclaimer.textContent = T.standalone + ' ' + T.basis;
     planSel.setAttribute('aria-label', Site.name + ' · ' + T.window);
     mixedText.textContent = T.mixed;
     bar.title = T.files;
@@ -420,14 +484,14 @@
   handBtn.addEventListener('click', handoff);
 
   const state = () => {
-    const { mode: found, limit, plan } = detectReference(settings);
+    const { mode: found, limit, plan, labels } = detectReference(settings);
     const sum = Meter.summarize(rec.turns, found);
     const mixed = rec.mixed ?? !!(sum.files || sum.images || sum.tools);
     const past = Meter.comparison(sum, mixed, plan, found, observations, id);
     const seen = Object.keys(rec.turns).length;
     const gaps = seen < slots;
     const canMark = id && limit && rec.full && !gaps && !rec.snapshot && !scanning && checked && sum.tokens > 0 && !!found;
-    return { found, limit, plan, sum, mixed, past, canMark, gaps, seen };
+    return { found, limit, plan, labels, sum, mixed, past, canMark, gaps, seen };
   };
 
   detailsBtn.addEventListener('click', () => {
@@ -449,9 +513,43 @@
     const min = Math.min(...values), max = Math.max(...values);
     return min === max ? number(min) : number(min) + '–' + number(max);
   };
+  // The comparison is one hypothetical, uncached request. Never add assumed
+  // reasoning to the measured conversation or mark the example as actual spend.
+  const dollars = value => value > 0 && value < 0.000001 ? '<$0.000001' : '$' + Number(value.toFixed(6));
+  const moneyRange = (a, b) => dollars(a) === dollars(b) ? dollars(a) : dollars(a) + '–' + dollars(b);
+  const showPrice = ({ sum, labels, found, mixed }) => {
+    const detected = Pricing.detect(labels);
+    const model = priceSel.value || detected.model;
+    const effort = detected.effort && !priceSel.value ? ' · ' + T.effort + ' ' + detected.effort : '';
+    const lines = [];
+    reasonInput.disabled = !model;
+    reasonResult.textContent = '';
+    if (model) {
+      const withFiles = mixed && sum.fileHigh > 0;
+      const low = Pricing.quote(model, sum.tokens + (withFiles ? sum.fileLow : 0));
+      const high = Pricing.quote(model, sum.tokens + (withFiles ? sum.fileHigh : 0));
+      lines.push(T.compare + ' · ' + (priceSel.value ? T.manualRate : T.autoRate) + ' ' + model + effort +
+        ' · ' + T.inputRate + ' ' + moneyRange(low.input, high.input) + ' / ' + T.outputRate + ' ' +
+        moneyRange(low.output, high.output) + ' ' + T.perM + (high.long ? ' · ' + T.longRate : ''));
+      lines.push((withFiles ? T.ifFiles : T.ifInput) + ' ≈ ' + moneyRange(low.cost, high.cost));
+      const n = reasonInput.valueAsNumber;
+      if (Number.isSafeInteger(n) && n >= 0) {
+        reasonResult.textContent = T.reasonCost + ' ' + moneyRange(n * low.output / 1e6, n * high.output / 1e6);
+      }
+    } else {
+      lines.push(T.compare + ' · ' + T.chooseRate + effort);
+    }
+    lines[lines.length - 1] += ' · ' + T.unknownReasoning;
+    priceText.textContent = lines.join('\n');
+    const bytes = Math.round(sizeInput.valueAsNumber * Number(units.value));
+    const estimate = Meter.fileEstimate(bytes, kindSel.value, found);
+    sizeResult.textContent = estimate ? '≈ ' + tokenLabel(estimate.tokens) + ' (' + range([estimate.low, estimate.high]) + ')' : '';
+  };
+
   const showDetails = (current) => {
     const { sum, limit, past, canMark, found, plan } = current;
     showDraft(current);
+    showPrice(current);
     const lines = [
       T.visible + ' ' + number(sum.tokens) + ' tokens (' + Site.reference + ')' + (limit ? '   ·   ' + T.window + ' ' + number(limit) : ''),
     ];
@@ -462,7 +560,9 @@
     if (sum.files) {
       const size = sum.sized ? '   ·   ' + T.knownSize + ' ' + sum.sized + '/' + sum.files + ' ≈ ' + number(sum.fileBytes) + ' B' : '';
       lines.push(T.uploads + ' ' + sum.files + '   ·   ' + T.plain + ' ' + (sum.plain || 0) + size);
-      if (sum.fileTokens) lines.push(T.whole + ' ≈ ' + number(sum.fileTokens) + ' tokens');
+      if (sum.estimatedFiles) lines.push(T.whole + ' ≈ ' + tokenLabel(sum.fileTokens) +
+        ' (' + range([sum.fileLow, sum.fileHigh]) + ')');
+      if (sum.unestimatedFiles) lines.push(T.skipped + ' ' + sum.unestimatedFiles + '/' + sum.files);
     }
     if (sum.images) {
       lines.push(T.images + ' ' + sum.images + '   ·   ' + T.pixels + ' ' + (sum.measured || 0) + '/' + sum.images);
