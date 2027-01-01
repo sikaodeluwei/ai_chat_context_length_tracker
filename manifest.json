@@ -1,10 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Context Meter",
-  "version": "0.1.0",
-  "description": "Shows roughly how full your ChatGPT chat is, so you know when to hand off.",
+  "version": "0.8.0",
+  "description": "Estimate visible text in ChatGPT, Claude and Gemini locally and prepare a handoff before moving to a new chat.",
   "permissions": ["storage"],
   "content_scripts": [
-    { "matches": ["https://chatgpt.com/*"], "js": ["limits.js", "content.js"], "run_at": "document_idle" }
+    {
+      "matches": ["https://chatgpt.com/*", "https://claude.ai/*"],
+      "js": ["vendor/o200k_base.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["vendor/gemma4.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
+      "js": ["limits.js", "sites.js", "tokens.js", "estimator.js", "storage.js", "pricing.js", "content.js"],
+      "run_at": "document_idle"
+    }
   ]
 }
