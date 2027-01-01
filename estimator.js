@@ -26,18 +26,27 @@ const Meter = (() => {
   }
 
   function fileBytes(card, label) {
-    const exact = card.getAttribute('data-file-size');
-    if (exact && /^\d+$/.test(exact)) return Number(exact);
-    const size = label.match(/\b(\d+(?:\.\d+)?)\s*(B|bytes?|KB|KiB|MB|MiB|GB|GiB)\b/i);
-    if (!size) return 0;
+    const exact = card.dataset.fileSize || card.querySelector('[data-file-size]')?.dataset.fileSize;
+    if (/^\d+$/.test(exact) && Number.isSafeInteger(+exact)) return +exact;
+    // Allow decimal commas and grouped bytes. Do not read "2MB" in 2MB.txt
+    // as the file size, or the tail of an unsupported number as a new size.
+    const size = label.match(/(?:^|[\s(（:：])(\d{1,3}(?:[,\u202f\u00a0 ]\d{3})+|\d+(?:[.,]\d+)?)\s*(bytes?|[KMG]i?B|B|字节)(?=$|[\s)）,，·])/i);
+    if (!size) return null;
+    const value = size[1].replace(/[\s,](?=\d{3}\b)/g, '').replace(',', '.');
     const power = 'BKMG'.indexOf(size[2][0].toUpperCase());
-    return Math.round(Number(size[1]) * (/iB$/i.test(size[2]) ? 1024 : 1000) ** power);
+    const bytes = Math.round(Number(value) * (/iB$/i.test(size[2]) ? 1024 : 1000) ** Math.max(0, power));
+    return Number.isSafeInteger(bytes) ? bytes : null;
   }
 
-  const plain = /^(txt|md|csv|tsv|jsonl?|log|xml|html?|css|[jt]sx?|py|java|sql|ya?ml|sh|c|cpp|go|rs)$/i;
+  const plain = /^(txt|md|mdx|csv|tsv|jsonl?|log|xml|html?|css|[jt]sx?|[cm]js|py|java|sql|ya?ml|toml|sh|ps1|c|cpp|h|hpp|go|rs|kt|rb|php|swift|srt|vtt)$/i;
   const picture = /^(png|jpe?g|gif|webp|heic|avif|bmp)$/i;
-  const cardSelector = '[data-testid*="file-preview"], [data-testid*="attachment"]:not([data-testid*="list"]), [data-file-name], [data-test-id="file-preview"], user-query-file-preview';
-  const toolSelector = '[data-testid*="tool-call"], [data-testid*="tool-result"], [data-testid*="connector-result"], [data-test-id="tool-call"], tool-call';
+  const filename = '.truncate.font-semibold:has(+ .truncate.text-token-text-secondary)';
+  const cardSelector = '[data-testid="file-thumbnail"], [data-testid="file-preview"], [data-testid="attachment"], ' +
+    '[data-testid="file-attachment"], [data-testid="attachment-card"], [data-file-name], [data-test-id="file-preview"], user-query-file-preview, ' + filename;
+  const toolSelector = '[data-testid="tool-call"], [data-testid="tool-result"], [data-testid="connector-result"], ' +
+    '[data-test-id="tool-call"], [data-test-id="tool-result"], tool-call';
+  const visible = node => !node.closest('[hidden], [aria-hidden="true"], .sr-only, .cdk-visually-hidden') &&
+    node.checkVisibility({ visibilityProperty: true });
 
   // Count a nested preview or tool result only once. Do not infer uploads from
   // prose, or count unrelated icons, avatars and linked images in assistant text.
@@ -52,24 +61,26 @@ const Meter = (() => {
       add('high', imageTokens(img.naturalWidth, img.naturalHeight, false));
     };
     for (const tool of el.querySelectorAll(toolSelector)) {
-      if (!tool.parentElement.closest(toolSelector)) add('tools');
+      if (!tool.parentElement.closest(toolSelector) && visible(tool)) add('tools');
     }
-    const filename = '.truncate.font-semibold:has(+ .truncate.text-token-text-secondary)';
-    for (const card of el.querySelectorAll(cardSelector + ', ' + filename)) {
-      if (card.parentElement.closest(cardSelector)) continue;
+    for (const card of el.querySelectorAll(cardSelector)) {
+      if (card.parentElement.closest(cardSelector) || !visible(card)) continue;
       const name = card.dataset.fileName || card.querySelector('[data-file-name]')?.dataset.fileName;
-      const label = [card.title, card.getAttribute('aria-label'), card.innerText].join(' ');
-      // Match the last suffix of a filename, so report.txt.zip stays a binary file.
-      const ext = (name || label).match(/\.([a-z][\w]{0,9})(?=\s|$|[,，)）])/i)?.[1];
+      const label = [card.title, card.getAttribute('aria-label'), card.querySelector('button[aria-label]')?.ariaLabel,
+        card.innerText, card.matches(filename) ? card.nextElementSibling.innerText : ''].join(' ');
+      // Use the final suffix of an explicit name. Gemini can split the name and type.
+      const type = card.querySelector('.new-file-type')?.innerText.trim().replace(/^\./, '');
+      const ext = name ? name.trim().match(/\.([a-z]\w{0,9})$/i)?.[1] :
+        type || label.match(/\.([a-z]\w{0,9})(?=\s|$|[,，)）])/i)?.[1];
       if (card.matches(filename) && !ext) continue;
-      const img = card.matches('img') ? card : card.querySelector('img');
-      if (picture.test(ext) || (img && !ext)) {
+      const img = card.matches('img') ? card : [...card.querySelectorAll('img')].find(visible);
+      if (picture.test(ext) || (!ext && img?.matches('img[src^="blob:"], [data-testid="uploaded-image"]'))) {
         addImage(img);
         continue;
       }
       add('files');
       const bytes = fileBytes(card, label);
-      if (bytes) {
+      if (bytes !== null) {
         add('sized');
         add('fileBytes', bytes);
       }
@@ -78,10 +89,21 @@ const Meter = (() => {
         if (bytes) add('plainBytes', bytes);
       }
     }
-    for (const img of el.querySelectorAll('img[src^="blob:"], img[data-testid*="uploaded-image"]')) {
-      if (!img.closest(cardSelector)) addImage(img);
+    for (const img of el.querySelectorAll('img[src^="blob:"], img[data-testid="uploaded-image"]')) {
+      if (!img.closest(cardSelector) && visible(img) &&
+          (img.dataset.testid === 'uploaded-image' || img.closest('[data-message-author-role="user"], [data-testid="user-message"], user-query, [data-test-id="user-query"]'))) addImage(img);
     }
     return result;
+  }
+
+  // Claude thumbnails can be siblings of a user message. Don't search every
+  // turn in an unkeyed transcript for each message, or reuse another turn's cards.
+  function uploadScope(el) {
+    if (Site.id !== 'claude' || !el.matches('[data-testid="user-message"], [data-testid="human-message"], .font-user-message')) return el;
+    const wrapper = el.closest('[data-turn-key]');
+    if (!wrapper && !el.previousElementSibling?.matches(cardSelector) && !el.nextElementSibling?.matches(cardSelector)) return el;
+    const scope = wrapper || el.parentElement;
+    return [...scope.querySelectorAll(Site.turn)].some(node => !el.contains(node)) ? el : scope;
   }
 
   // Reading innerText forces layout on virtualized transcripts. Revisit just the
@@ -89,19 +111,26 @@ const Meter = (() => {
   const cache = new WeakMap();
   function measure(el) {
     let entry = cache.get(el);
-    if (!entry) {
-      entry = { dirty: true };
+    if (entry && !entry.dirty && entry.parent === el.parentElement) return entry.reading;
+    const scope = uploadScope(el);
+    if (entry?.scope !== scope) {
+      entry?.observer.disconnect();
+      if (entry) entry.scope.removeEventListener('load', entry.invalidate, true);
+      entry = { scope };
       const invalidate = () => { entry.dirty = true; };
-      new MutationObserver(invalidate).observe(el, {
+      entry.invalidate = invalidate;
+      entry.observer = new MutationObserver(invalidate);
+      entry.observer.observe(scope, {
         subtree: true, childList: true, characterData: true, attributes: true,
-        attributeFilter: ['src', 'data-file-name', 'data-file-size', 'data-testid', 'data-test-id', 'aria-label', 'hidden'],
+        attributeFilter: ['src', 'data-file-name', 'data-file-size', 'data-testid', 'data-test-id', 'aria-label', 'hidden',
+          'style', 'class', 'title', 'alt', 'aria-hidden', 'role', 'data-message-author-role', 'data-message-id'],
       });
-      el.addEventListener('load', invalidate, true);
+      scope.addEventListener('load', invalidate, true);
       cache.set(el, entry);
     }
-    if (!entry.dirty) return entry.reading;
-    const text = Site.text(el);
-    const extra = inspect(el);
+    entry.parent = el.parentElement;
+    const text = Site.text(el, cardSelector);
+    const extra = inspect(entry.scope);
     if (entry.text !== text) {
       entry.counts = Site.id === 'claude' ? count(text) : { tokens: count(text) };
       entry.bytes = utf8.encode(text).length;
@@ -138,9 +167,20 @@ const Meter = (() => {
       .map(([, sample]) => sample);
     const texts = matches.map((sample) => sample.tokens);
     const tools = matches.map((sample) => sample.tools).filter(Boolean);
-    const textRatio = texts.length ? sum.tokens / Math.min(...texts) : 0;
-    const toolRatio = tools.length && mixed ? sum.tools / Math.min(...tools) : 0;
-    return { group, texts, tools, ratio: Math.max(textRatio, toolRatio), byTools: toolRatio > textRatio };
+    // Prefer an early warning with one or two examples. Once there are
+    // enough observations, a single unusual chat should not set the threshold.
+    const baseline = values => {
+      if (!values.length) return 0;
+      if (values.length < 3) return Math.min(...values);
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    const textBaseline = baseline(texts);
+    const toolBaseline = baseline(tools);
+    const textRatio = textBaseline ? sum.tokens / textBaseline : 0;
+    const toolRatio = toolBaseline && mixed ? sum.tools / toolBaseline : 0;
+    return { group, texts, tools, textBaseline, toolBaseline, ratio: Math.max(textRatio, toolRatio), byTools: toolRatio > textRatio };
   }
 
   return { measure, summarize, comparison };

@@ -1,7 +1,7 @@
 // Context Meter. No message text leaves the page or goes into storage.
 (() => {
   const TEXT = {
-    zh: { text: '文字约', partial: '仅部分', mixed: '有文件或应用操作', unknown: '总用量未知', variable: '上限未知', choose: '选择窗口', view: '仅统计已加载的消息', missing: '未识别到消息',
+    zh: { paid: '付费版 · 自动', family: '模型', lang: '语言', mini: '精简显示', expand: '展开', draft: '估算草稿', draftText: '草稿约', withDraft: '含草稿文字约', unavailable: '未识别到输入框', threshold: '交接提醒参考', local: '无法保存到本地，本次统计仍可用', guessClaude: '未识别模型，按 4.7+ 估算', select: '请选择套餐或窗口', active: '当前参考', noCopy: '无法写入或复制，请在明细中手动复制', text: '文字约', partial: '仅部分', mixed: '有文件或应用操作', unknown: '总用量未知', variable: '上限未知', choose: '选择窗口', view: '仅统计已加载的消息', missing: '未识别到消息',
         count: '统计整个对话', recount: '重新统计', stuck: '无法滚动此对话，统计未完成', counting: '统计中…', cancel: '取消',
         handoff: '生成交接提示', auto: '自动', instant: '即时', thinking: '思考', guess: '（模式未知，按即时计算）',
         copied: '无法写入输入框，已复制到剪贴板', files: '百分比仅计已显示的文字', details: '明细', hide: '收起',
@@ -12,7 +12,7 @@
         record: '标记已达对话上限', undo: '撤销标记', only: '仅在 ChatGPT 提示本对话已达长度上限时标记。',
         scan: '请先统计整个对话并确认模式。', past: '相似的已满对话', none: '暂无可对比的已满对话。',
         earlier: '根据以往对话，建议提前交接', textSignal: '文字量', toolSignal: '工具活动', reference: '历史记录仅供参考。' },
-    en: { text: 'Text ≈', partial: 'partial', mixed: 'Files or apps', unknown: 'Total usage unknown', variable: 'Window size varies', choose: 'Window size', view: 'Loaded messages only', missing: 'No messages detected',
+    en: { paid: 'Paid · Auto', family: 'Model', lang: 'Language', mini: 'Minimize', expand: 'Expand', draft: 'Estimate draft', draftText: 'Draft ≈', withDraft: 'Text with draft ≈', unavailable: 'No draft box detected', threshold: 'Handoff reminder at', local: 'Could not save locally. The current count is still available.', guessClaude: 'Model unknown, using 4.7+', select: 'Choose plan or window', active: 'Using', noCopy: 'Could not paste or copy. Copy the prompt from Details.', text: 'Text ≈', partial: 'partial', mixed: 'Files or apps', unknown: 'Total usage unknown', variable: 'Window size varies', choose: 'Window size', view: 'Loaded messages only', missing: 'No messages detected',
         count: 'Count whole chat', recount: 'Recount', stuck: 'Could not scroll this chat, count not finished', counting: 'Counting…', cancel: 'Cancel',
         handoff: 'Handoff prompt', auto: 'Auto', instant: 'Instant', thinking: 'Thinking', guess: '(mode unknown, using Instant)',
         copied: 'Could not fill the box, so it was copied', files: 'Percentages count visible text only', details: 'Details', hide: 'Hide',
@@ -32,16 +32,19 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const chatId = Site.chatId;
-  const storage = Site.storage;
+  const { chats, observations } = HistoryStore;
+  let unsaved = false;
+  const failedSave = () => { unsaved = true; render(); };
 
   const claude = Site.id === 'claude';
-  let settings = { plan: Site.plan, mode: claude ? '4.7+' : 'auto', lang: 'auto' };
-  let chats = {};
-  let observations = {};
-  const fresh = (mixed) => ({ version: 1, turns: {}, full: false, last: null, mixed });
+  let settings = { plan: Site.plan, mode: 'auto', lang: 'auto', mini: false, draft: false };
+  const fresh = (mixed) => ({ version: 2, turns: Object.create(null), full: false, last: null, mixed });
+  // A new extraction algorithm and Claude key format require a fresh scan.
+  const restore = (value) => value?.version === 2 && !value.snapshot ? value : fresh(value?.mixed);
   let id = chatId();
   let rec = fresh();
-  let stale = new Set(); // turns of the previous chat still on screen after a switch
+  let previousNodes = new WeakMap();
+  let stale = new WeakMap();
   let checked = false; // saved record compared with the page yet?
   let since = Date.now();
   let scanning = null;
@@ -50,12 +53,10 @@
   let copiedUntil = 0;
 
   const save = () => {
-    if (!id || (!Object.keys(rec.turns).length && rec.mixed == null)) return;
-    rec.used = Date.now();
-    chats[id] = rec;
-    const ids = Object.keys(chats);
-    if (ids.length > 200) delete chats[ids.sort((a, b) => chats[a].used - chats[b].used)[0]];
-    chrome.storage.local.set({ [storage('chats')]: chats });
+    if (!id || scanning || (!Object.keys(rec.turns).length && rec.mixed == null)) return;
+    // Unkeyed messages cannot be restored reliably. Only remember the user's override.
+    if (rec.snapshot && rec.mixed == null && !chats[id]) return;
+    HistoryStore.saveChat(id, rec.snapshot ? fresh(rec.mixed) : rec).catch(failedSave);
   };
 
   // Without persistent message IDs the loaded list is a snapshot. Rebuild it
@@ -63,8 +64,17 @@
   const turnsOnPage = () => {
     const elements = Site.elements();
     slots = Site.id === 'gemini' ? elements.length : 0;
-    const turns = elements.map(el => ({ el, key: Site.key(el), reading: Meter.measure(el) }))
-      .filter(t => t.reading && !stale.has(t.key));
+    const turns = [];
+    previousNodes = new WeakMap();
+    for (const el of elements) {
+      const key = Site.key(el);
+      const reading = Meter.measure(el);
+      if (!reading || (stale.get(el)?.key === key && stale.get(el).reading === reading)) continue;
+      stale.delete(el);
+      const turn = { el, key, reading };
+      previousNodes.set(el, { key, reading });
+      turns.push(turn);
+    }
     const unique = new Set(turns.map(t => t.key));
     if (unique.has(null) || unique.size !== turns.length) {
       turns.forEach((t, i) => { t.key = 'view-' + i; t.snapshot = true; });
@@ -77,18 +87,20 @@
     if (now === id) return;
     // A brand-new chat gets its id after the first message: keep what we have.
     const wasNew = id === null;
-    stale = wasNew ? new Set() : new Set([...stale, ...Object.keys(rec.turns)]);
+    stale = wasNew ? new WeakMap() : previousNodes;
+    previousNodes = new WeakMap();
     const carried = wasNew ? rec : null;
     id = now;
-    if (id && chats[id]) Object.keys(chats[id].turns).forEach((k) => stale.delete(k));
-    rec = (id && chats[id]) || carried || fresh();
-    checked = !(id && chats[id]);
+    rec = id && chats[id] ? restore(chats[id]) : carried || fresh();
+    checked = !Object.keys(rec.turns).length;
     since = Date.now();
     slots = 0;
     scanning = null;
     problem = null;
     copiedUntil = 0;
     panel.hidden = true;
+    manual.hidden = true;
+    draftInput = null;
   };
 
   const collect = () => {
@@ -118,7 +130,7 @@
     }
     let changed = false;
     turns.forEach((t) => {
-      if (JSON.stringify(t.reading) !== JSON.stringify(rec.turns[t.key])) {
+      if (t.reading !== rec.turns[t.key] && JSON.stringify(t.reading) !== JSON.stringify(rec.turns[t.key])) {
         // A new turn at the bottom becomes the last one.
         if (!(t.key in rec.turns) && t === turns[turns.length - 1] && !scanning) rec.last = t.key;
         rec.turns[t.key] = t.reading;
@@ -161,8 +173,11 @@
     while (still < 5 && !job.cancelled && scanning === job) {
       const before = box.scrollTop;
       jump(box, direction * Math.max(200, box.clientHeight * 0.6));
-      await sleep(box.scrollTop === before ? 600 : 350); // wait longer at an edge, more may load
+      await sleep(box.scrollTop === before ? 400 : 220); // wait longer at an edge, more may load
+      if (!box.isConnected) { job.cancelled = true; problem = 'stuck'; }
+      if (job.cancelled || scanning !== job) return;
       collect();
+      render();
       still = box.scrollTop === before ? still + 1 : 0;
     }
   };
@@ -181,7 +196,7 @@
       render();
       return;
     }
-    const job = (scanning = { cancelled: false });
+    const job = (scanning = { cancelled: false, original: rec });
     rec = fresh(rec.mixed);
     checked = true;
     if (!box) {
@@ -193,43 +208,44 @@
       render();
       return;
     }
+    const start = box.scrollTop;
+    const initialHeight = box.scrollHeight;
     const stop = () => (job.cancelled = true);
     box.addEventListener('wheel', stop, { passive: true });
     box.addEventListener('touchstart', stop, { passive: true });
-    await sweep(box, -1, job);
-    await sweep(box, 1, job);
-    box.removeEventListener('wheel', stop);
-    box.removeEventListener('touchstart', stop);
+    try {
+      await sweep(box, -1, job);
+      await sweep(box, 1, job);
+    } catch {
+      job.cancelled = true;
+      problem = 'stuck';
+    } finally {
+      box.removeEventListener('wheel', stop);
+      box.removeEventListener('touchstart', stop);
+    }
     if (scanning !== job) return; // the chat was switched
     if (!job.cancelled) {
       const turns = turnsOnPage();
-      rec.full = !rec.snapshot && Object.keys(rec.turns).length >= slots;
-      if (turns.length) rec.last = turns[turns.length - 1].key;
-      save();
+      rec.full = !!turns.length && !rec.snapshot && Object.keys(rec.turns).length >= slots;
+      if (turns.length) rec.last = turns.at(-1).key;
+      if (box.scrollHeight === initialHeight) jump(box, start - box.scrollTop);
+    } else {
+      rec = { ...job.original, mixed: rec.mixed };
     }
     scanning = null;
+    save();
     render();
-  };
-
-  // ---- Mode (Instant or Thinking) ----
-  const detectMode = () => {
-    const buttons = document.querySelectorAll(
-      '[data-testid*="model"], #page-header button, main header button, form button[aria-haspopup]');
-    for (const b of buttons) {
-      if (b.closest('nav, aside')) continue;
-      const label = [b.innerText, b.getAttribute('aria-label')].join(' ').trim();
-      if (/instant|即时|即時/i.test(label)) return 'instant';
-      if (/thinking|reasoning|思考|\d(\.\d)?\b.*(medium|high|pro|中|高)/i.test(label)) return 'thinking';
-    }
-    return null;
   };
 
   // ---- Handoff prompt: fill the message box; you press send ----
   // The message box: never an editor inside a message (such as a writing block).
-  const composer = () =>
-    [...document.querySelectorAll(Site.composer)]
-      .filter((el) => !el.closest(Site.turn + ', nav, aside') && el.getBoundingClientRect().width > 0)
-      .pop();
+  function composer() {
+    const candidates = [...document.querySelectorAll(Site.composer)].filter(el =>
+      !el.closest(Site.turn + ', nav, aside, dialog, [role="dialog"], [role="search"], [hidden], [aria-hidden="true"]') &&
+      !el.matches(':disabled, [readonly], [role="searchbox"]') && el.getBoundingClientRect().width > 0);
+    const known = candidates.find(el => el.matches('#prompt-textarea, [data-testid="chat-input"], .ProseMirror, .ql-editor, rich-textarea [contenteditable="true"]'));
+    return known || (candidates.length === 1 ? candidates[0] : null);
+  }
 
   const handoff = async () => {
     const input = composer();
@@ -247,23 +263,37 @@
       const prompt = draft.trim() ? '\n\n' + HANDOFF : HANDOFF;
       if (document.execCommand && document.execCommand('insertText', false, prompt)) return;
     }
-    await navigator.clipboard.writeText(HANDOFF);
-    copiedUntil = Date.now() + 3000;
+    try {
+      await navigator.clipboard.writeText(HANDOFF);
+      copiedUntil = Date.now() + 3000;
+      setTimeout(render, 3100);
+    } catch {
+      problem = 'noCopy';
+      manual.textContent = HANDOFF;
+      manual.hidden = panel.hidden = false;
+    }
     render();
   };
 
   // ---- The bar ----
   const make = (tag, css, text) => {
     const el = document.createElement(tag);
+    if (tag === 'button') el.type = 'button';
     el.style.cssText = css || '';
     if (text) el.textContent = text;
     return el;
   };
-  const control = 'font:12px sans-serif;color:#000;background:#fff;border:1px solid #999;border-radius:6px;padding:2px 6px;cursor:pointer;';
+  const control = 'font:500 12px/18px system-ui,sans-serif;color:#f1f5f9;color-scheme:dark;background:#253244;border:1px solid #455569;border-radius:7px;padding:3px 7px;cursor:pointer;';
   const row = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;';
-  const bar = make('div', 'position:fixed;z-index:2147483647;background:#202124;color:#fff;font:12px/1.5 sans-serif;' +
-    'border-radius:9px;padding:7px 10px;width:max-content;max-width:min(800px, 100vw - 16px);box-sizing:border-box;');
+  const bar = make('div', 'position:fixed;z-index:2147483647;background:#111b29;color:#fff;font:12px/1.5 system-ui,sans-serif;letter-spacing:normal;text-align:left;' +
+    'border:1px solid #405063;box-shadow:0 3px 18px #02061730;border-radius:13px;padding:8px 10px;width:max-content;max-width:min(840px, 100vw - 20px);max-height:calc(100vh - 28px);overflow:auto;box-sizing:border-box;');
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', 'Context Meter');
   const toolbar = make('div', row);
+  const controls = make('div', row);
+  const mini = make('button', control + 'font-weight:bold;min-width:26px;');
+  const manual = make('div', 'white-space:pre-wrap;user-select:text;margin-top:6px;max-width:600px');
+  manual.hidden = true;
   const detailsBtn = make('button', control);
   const panel = make('div', 'margin-top:7px;padding-top:6px;border-top:1px solid #52555a;max-height:40vh;overflow:auto;');
   panel.hidden = true;
@@ -272,14 +302,18 @@
   const guidance = make('span', 'color:#c7cbd1;');
   const actions = make('div', row + 'margin-top:6px;');
   actions.append(recordBtn, guidance);
-  panel.append(breakdown, actions);
+  const draftLine = make('span', 'font-variant-numeric:tabular-nums;color:#99f6e4;');
+  const draftBtn = make('button', control);
+  const draftRow = make('div', row + 'margin-top:8px;');
+  draftRow.append(draftBtn, draftLine);
+  panel.append(breakdown, draftRow, actions, manual);
   const track = make('div', 'width:64px;height:6px;background:#555;border-radius:3px;overflow:hidden;');
   const fill = make('div', 'height:100%;width:0;');
   track.append(fill);
   const label = make('span', 'font-weight:bold;');
   const note = make('span', 'color:#bbb;');
   const countBtn = make('button', control);
-  const handBtn = make('button', control);
+  const handBtn = make('button', control + 'color:#073629;background:#99f6e4;border-color:#99f6e4;');
   const mixedLabel = make('label', 'display:flex;align-items:center;gap:4px;cursor:pointer;');
   const mixedBox = make('input', 'margin:0;accent-color:#eab308;');
   mixedBox.type = 'checkbox';
@@ -291,7 +325,7 @@
   Object.keys(Site.plans || Site.windows).forEach((v) => {
     const o = make('option', '', Site.plans?.[v] || v); o.value = v; planSel.append(o);
   });
-  const modes = claude ? ['4.7+', '4.6'] : ['auto', 'instant', 'thinking'];
+  const modes = claude ? ['auto', '4.7+', '4.6'] : ['auto', 'instant', 'thinking'];
   modes.forEach((v) => {
     const o = make('option'); o.value = v; modeSel.append(o);
   });
@@ -302,7 +336,8 @@
   options.append(planSel);
   if (Site.gpt || claude) options.append(modeSel);
   options.append(langSel);
-  toolbar.append(track, label, countBtn, handBtn, mixedLabel, options, detailsBtn, note);
+  controls.append(mixedLabel, options, detailsBtn);
+  toolbar.append(track, label, countBtn, handBtn, controls, mini, note);
   bar.append(toolbar, panel);
 
   // "Auto" follows the browser's language.
@@ -310,21 +345,64 @@
     const lang = settings.lang === 'auto' ? (/^zh/i.test(navigator.language) ? 'zh' : 'en') : settings.lang;
     T = TEXT[lang];
     HANDOFF = PROMPTS[lang];
-    [...modeSel.options].forEach((o) => (o.textContent = claude ? 'Claude ' + o.value : T[o.value]));
+    [...modeSel.options].forEach((o) => (o.textContent = claude && o.value !== 'auto' ? 'Claude ' + o.value : T[o.value]));
     langSel.options[0].textContent = '中/EN ' + T.auto;
     handBtn.textContent = T.handoff;
-    if (Site.id === 'claude') planSel.options[0].textContent = T.choose;
+    if (claude) {
+      planSel.options[0].textContent = T.choose;
+      planSel.options[1].textContent = T.paid;
+    }
+    if (Site.id === 'gemini') planSel.options[0].textContent = T.auto;
+    bar.lang = lang;
+    modeSel.setAttribute('aria-label', T.family);
+    langSel.setAttribute('aria-label', T.lang);
+    draftBtn.textContent = T.draft;
     planSel.setAttribute('aria-label', Site.name + ' · ' + T.window);
     mixedText.textContent = T.mixed;
     bar.title = T.files;
   };
 
   const changeSettings = () => {
-    settings = { plan: planSel.value, mode: modeSel.value, lang: langSel.value };
-    chrome.storage.local.set({ [storage('settings')]: settings });
+    Object.assign(settings, { plan: planSel.value, mode: modeSel.value, lang: langSel.value });
+    HistoryStore.configure(settings).catch(failedSave);
     applyLanguage();
     render();
   };
+  mini.addEventListener('click', () => {
+    settings.mini = !settings.mini;
+    panel.hidden = true;
+    draftInput = null;
+    changeSettings();
+  });
+  let draftInput = null;
+  let draftTimer;
+  draftBtn.addEventListener('click', () => {
+    settings.draft = !settings.draft;
+    draftInput = null;
+    changeSettings();
+  });
+  const showDraft = ({ found, sum, mixed, limit, gaps }) => {
+    draftBtn.setAttribute('aria-pressed', String(settings.draft));
+    draftBtn.style.background = settings.draft ? '#11675c' : '#253244';
+    if (!settings.draft) { draftLine.textContent = ''; return; }
+    // Opt-in preview only. Draft text and counts never enter chat history.
+    const input = composer();
+    if (!input) { draftLine.textContent = T.unavailable; return; }
+    const value = input.tagName === 'TEXTAREA' ? input.value : input.innerText;
+    if (!draftInput || draftInput.value !== value) {
+      draftInput = { value, counts: Tokens[Site.id](value) };
+    }
+    const counts = draftInput.counts;
+    const tokens = claude ? (found === '4.6' ? counts.claude46 : counts.tokens) : counts;
+    const total = sum.tokens + tokens;
+    const percent = limit && !mixed && !gaps ? ' (' + (100 * total / limit).toFixed(1) + '%)' : '';
+    draftLine.textContent = T.draftText + ' ' + tokenLabel(tokens) + ' · ' + T.withDraft + ' ' + tokenLabel(total) + percent;
+  };
+  document.addEventListener('input', () => {
+    if (panel.hidden || !settings.draft) return;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => { if (!panel.hidden) showDraft(state()); }, 220);
+  }, true);
   planSel.addEventListener('change', changeSettings);
   modeSel.addEventListener('change', changeSettings);
   langSel.addEventListener('change', changeSettings);
@@ -342,44 +420,45 @@
   handBtn.addEventListener('click', handoff);
 
   const state = () => {
-    const found = Site.gpt ? (settings.mode === 'auto' ? detectMode() : settings.mode) : claude ? settings.mode : Site.id;
-    const limit = Site.gpt ? LIMITS[settings.plan][found || 'instant'] : Site.windows[settings.plan];
+    const { mode: found, limit, plan } = detectReference(settings);
     const sum = Meter.summarize(rec.turns, found);
     const mixed = rec.mixed ?? !!(sum.files || sum.images || sum.tools);
-    const past = Meter.comparison(sum, mixed, settings.plan, found, observations, id);
+    const past = Meter.comparison(sum, mixed, plan, found, observations, id);
     const seen = Object.keys(rec.turns).length;
     const gaps = seen < slots;
-    const canMark = id && rec.full && !gaps && !rec.snapshot && !scanning && checked && sum.tokens > 0 && !!found;
-    return { found, limit, sum, mixed, past, canMark, gaps, seen };
+    const canMark = id && limit && rec.full && !gaps && !rec.snapshot && !scanning && checked && sum.tokens > 0 && !!found;
+    return { found, limit, plan, sum, mixed, past, canMark, gaps, seen };
   };
 
   detailsBtn.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
+    if (panel.hidden) draftInput = null;
     render();
   });
   recordBtn.addEventListener('click', () => {
     if (!id || chatId() !== id) return;
-    if (observations[id]) delete observations[id];
-    else {
-      const { canMark, past, sum } = state();
-      if (!canMark) return;
-      observations[id] = { group: past.group, tokens: sum.tokens, tools: sum.tools };
-      const ids = Object.keys(observations);
-      if (ids.length > 200) delete observations[ids[0]];
-    }
-    chrome.storage.local.set({ [storage('observations')]: observations });
-    render();
+    const { canMark, past, sum } = state();
+    if (!observations[id] && !canMark) return;
+    const sample = observations[id] ? null : { group: past.group, tokens: sum.tokens, tools: sum.tools };
+    HistoryStore.mark(id, sample).then(render).catch(failedSave);
   });
 
   const number = (n) => n.toLocaleString();
+  const tokenLabel = n => number(n) + (n === 1 ? ' token' : ' tokens');
   const range = (values) => {
     const min = Math.min(...values), max = Math.max(...values);
     return min === max ? number(min) : number(min) + '–' + number(max);
   };
-  const showDetails = ({ sum, limit, past, canMark }) => {
+  const showDetails = (current) => {
+    const { sum, limit, past, canMark, found, plan } = current;
+    showDraft(current);
     const lines = [
       T.visible + ' ' + number(sum.tokens) + ' tokens (' + Site.reference + ')' + (limit ? '   ·   ' + T.window + ' ' + number(limit) : ''),
     ];
+    if (Site.gpt || claude) {
+      const family = claude ? 'Claude ' + (found || '4.7+') : T[found || 'instant'];
+      lines.push(T.active + ' ' + family + (settings.mode === 'auto' ? ' · ' + T.auto : ''));
+    } else if (settings.plan === 'auto' && limit) lines.push(T.active + ' ' + plan);
     if (sum.files) {
       const size = sum.sized ? '   ·   ' + T.knownSize + ' ' + sum.sized + '/' + sum.files + ' ≈ ' + number(sum.fileBytes) + ' B' : '';
       lines.push(T.uploads + ' ' + sum.files + '   ·   ' + T.plain + ' ' + (sum.plain || 0) + size);
@@ -395,6 +474,8 @@
     if (past.texts.length) {
       lines.push(T.past + ' ' + past.texts.length + '   ·   ' + range(past.texts) + ' tokens' +
         (past.tools.length ? '   ·   ' + T.tools + ' ' + range(past.tools) : '') + '   ·   ' + T.reference);
+      lines.push(T.threshold + ' ' + number(Math.ceil(past.textBaseline * WARN_AT / 100)) + ' tokens' +
+        (past.toolBaseline ? ' · ' + T.tools + ' ' + Math.ceil(past.toolBaseline * WARN_AT / 100) : ''));
     } else lines.push(T.none);
     const content = lines.join('\n');
     if (breakdown.textContent !== content) breakdown.textContent = content;
@@ -413,68 +494,96 @@
     const percent = unknown ? null : Math.round((total / limit) * 100);
     const early = past.ratio * 100 >= WARN_AT;
     const uploadWarn = mixed && sum.scenario && found && limit && sum.scenario[1] >= limit * WARN_AT / 100;
+    const small = settings.mini && !scanning;
+    mini.textContent = small ? '+' : '−';
+    mini.title = small ? T.expand : T.mini;
+    mini.setAttribute('aria-label', mini.title);
+    mini.style.display = scanning ? 'none' : '';
+    controls.style.display = small ? 'none' : 'flex';
     mixedBox.checked = mixed;
     track.style.display = unknown ? 'none' : '';
     const colour = percent >= DANGER_AT ? '#ef4444' : percent >= WARN_AT || early ? '#eab308' : '#22c55e';
     fill.style.width = Math.min(percent, 100) + '%';
     fill.style.background = colour;
     label.style.color = unknown ? '#facc15' : percent >= WARN_AT || early ? colour : '#fff';
-    const value = unknown ? number(total) + ' tokens' : (total && !percent ? '<1' : percent) + '%';
+    const value = unknown ? tokenLabel(total) : (total && !percent ? '<1' : percent) + '%';
     label.textContent = !seen && id ? T.missing : T.text + ' ' + value +
       (gaps ? ' · ' + T.view + ' ' + seen + '/' + slots : rec.snapshot ? ' · ' + T.view : rec.full || !total ? '' : ' · ' + T.partial);
     countBtn.textContent = scanning ? T.counting + ' ' + T.cancel : rec.full && !gaps ? T.recount : T.count;
-    countBtn.style.display = scanning || (!rec.snapshot && Object.keys(rec.turns).length) ? '' : 'none';
-    handBtn.style.display = unknown || early || percent >= WARN_AT ? '' : 'none';
+    countBtn.style.display = scanning || (!small && !rec.snapshot && seen) ? '' : 'none';
+    handBtn.style.display = !small && (unknown || early || percent >= WARN_AT || !panel.hidden) ? '' : 'none';
     detailsBtn.textContent = panel.hidden ? T.details : T.hide;
     detailsBtn.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) showDetails(current);
     note.style.color = early || uploadWarn ? '#facc15' : '#c7cbd1';
-    note.textContent = [Date.now() < copiedUntil && T.copied, problem && T[problem],
-      mixed ? T.unknown : !limit ? T.variable : !found && T.guess,
+    note.textContent = [Date.now() < copiedUntil && T.copied, problem && T[problem], unsaved && T.local,
+      mixed ? T.unknown : !limit ? (['paid', 'auto'].includes(settings.plan) ? T.select : T.variable) : null,
+      !found && (claude ? T.guessClaude : T.guess),
       early ? T.earlier + ' (' + (past.byTools ? T.toolSignal : T.textSignal) + ')' : uploadWarn && T.uploadWarn]
       .filter(Boolean).join(' · ');
     note.style.display = note.textContent ? '' : 'none';
     // Sit just above the message box; fall back to the bottom-right corner.
+    position();
+  };
+
+  const position = () => {
     const input = composer();
     const r = input && (input.closest('form') || input).getBoundingClientRect();
     if (r && r.width && r.top > bar.offsetHeight + 16 && r.top <= window.innerHeight) {
-      Object.assign(bar.style, { left: Math.max(8, Math.min(r.left, window.innerWidth - 808)) + 'px', right: 'auto', bottom: window.innerHeight - r.top + 8 + 'px' });
+      Object.assign(bar.style, { left: Math.max(8, Math.min(r.left, window.innerWidth - bar.offsetWidth - 10)) + 'px', right: 'auto', bottom: window.innerHeight - r.top + 8 + 'px' });
     } else {
-      Object.assign(bar.style, { left: 'auto', right: '12px', bottom: '90px' });
+      Object.assign(bar.style, { left: 'auto', right: '12px', bottom: Math.max(8, Math.min(90, window.innerHeight - bar.offsetHeight - 12)) + 'px' });
     }
     if (!bar.isConnected) document.body.append(bar); // the page may redraw and drop it
   };
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[storage('observations')]) observations = changes[storage('observations')].newValue || {};
-  });
-  chrome.storage.local.get(['settings', 'chats', 'observations'].map(storage), (saved) => {
-    settings = { ...settings, ...saved[storage('settings')] };
-    chats = saved[storage('chats')] || {};
-    observations = saved[storage('observations')] || {};
-    // Old character estimates can't be combined with tokenizer counts.
-    for (const [key, chat] of Object.entries(chats)) {
-      if (chat.version !== 1 || chat.snapshot) chats[key] = { ...fresh(chat.mixed), used: chat.used };
+  // React to transcript changes, coalescing streaming updates. The light timer
+  // only checks navigation, late mounts and the initial saved-chat delay.
+  let pending = 0;
+  let path = '';
+  const tick = () => {
+    clearTimeout(pending);
+    pending = 0;
+    try {
+      path = location.pathname;
+      const active = Site.active();
+      bar.style.display = active ? '' : 'none';
+      switchIfNeeded();
+      if (!active) return;
+      collect();
+      render();
+    } catch (e) {
+      note.style.display = '';
+      note.textContent = 'Error: ' + e.message;
     }
-    if (id && chats[id]) rec = chats[id];
-    else checked = true;
+  };
+  const schedule = () => {
+    if (!pending) pending = setTimeout(tick, 250);
+  };
+  const start = (saved) => {
+    Object.assign(settings, saved);
+    if (id && chats[id]) rec = restore(chats[id]);
+    checked = !Object.keys(rec.turns).length;
     planSel.value = settings.plan;
     modeSel.value = settings.mode;
     langSel.value = settings.lang;
     applyLanguage();
     document.body.append(bar);
-    const tick = () => {
-      try {
-        bar.style.display = Site.active() ? '' : 'none';
-        if (!Site.active()) return;
-        collect();
-        render();
-      } catch (e) {
-        note.style.display = '';
-        note.textContent = 'Error: ' + e.message; // show problems instead of failing silently
-      }
-    };
     tick();
-    setInterval(tick, 1000);
-  });
+    new MutationObserver(changes => {
+      if (changes.some(change => !bar.contains(change.target))) schedule();
+    }).observe(document.body, {
+      childList: true, characterData: true, subtree: true, attributes: true,
+      attributeFilter: ['id', 'class', 'style', 'aria-hidden', 'hidden', 'aria-label', 'title', 'role', 'alt', 'data-testid', 'data-test-id',
+        'data-turn-key', 'data-turn-id', 'data-message-id', 'data-message-author-role', 'data-file-name', 'data-file-size', 'src'],
+    });
+    document.addEventListener('load', event => { if (event.target.tagName === 'IMG') schedule(); }, true);
+    window.addEventListener('resize', schedule);
+    window.addEventListener('pageshow', schedule);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
+    setInterval(() => {
+      if (path !== location.pathname || !bar.isConnected || (!checked && Site.active())) tick();
+    }, 1000);
+  };
+  HistoryStore.load(schedule).catch(() => { unsaved = true; }).then(start);
 })();

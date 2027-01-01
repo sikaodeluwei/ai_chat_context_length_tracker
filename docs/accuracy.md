@@ -1,4 +1,4 @@
-# Context Meter 0.6.0 accuracy
+# Context Meter 0.7.0 accuracy
 
 These tests measure tokens in supplied text. The web apps can add instructions, memory, tools and attachments, summarize earlier turns or omit part of a chat. The tests cannot establish how close a conversation is to its actual limit.
 
@@ -22,7 +22,21 @@ The ChatGPT comparison uses Python tiktoken. The Gemini comparison uses the orig
 
 ## Browser checks
 
-On one [public Gemini conversation](https://gemini.google.com/share/feeb9524b542) with 1,022 loaded messages, the extension counted 59,814 tokens. Running the reference tokenizer on the message bodies gave 59,608, a 0.35% difference. Counting page text including accessibility labels instead gave 71,237. This comparison depends on the same definition of message text and cannot detect all extraction errors.
+The [browser replay](../tools/replay.cjs) loads the extension into a temporary Chromium profile. It checks an original eight-message English and Chinese exchange with code and emoji, then 16 short public benchmark passages. A longer run repeats those 16 passages 64 times to exercise the page and cache. It verifies that the total scales exactly with repetition. The 1,024 messages do not constitute 1,024 independent samples.
+
+| Site | Eight-message total | Eight-message reference | 1,024-message total | 1,024-message reference | Long run error |
+|---|---:|---:|---:|---:|---:|
+| ChatGPT | 105 | 105 | 318,464 | 318,464 | 0.00% |
+| Claude | 157 | Unavailable | 454,464 | 462,720 | 1.78% |
+| Gemini | 104 | 104 | 337,088 | 336,128 | 0.29% |
+
+The reference for the Claude replay sums published Opus 4.7 counts for individual samples. The other references use the local tokenizers described above. The total can exceed the selected window on purpose. This is a browser stress test.
+
+On one Windows machine, the 0.6.0 replay used roughly 3–8 ms of idle script time per second. A 0.7.0 run on the same machine measured 0.06–0.10 ms per second. The replay samples Chromium's page-wide script time over 3.2 seconds on static local pages. Real chat sites also run their own scripts. The change reduces repeated work while idle. Initial page loading can still take longer, particularly when many messages need visibility checks.
+
+The full test suite targets Chromium. Additional temporary-profile smoke tests with Edge 159 and Playwright Firefox 153 loaded the unpacked extension and checked basic counts, handoff and storage reloads for all three synthetic sites. These checks do not verify store installation or signed-in layouts.
+
+On one [public Gemini conversation](https://gemini.google.com/share/feeb9524b542) with 1,022 loaded messages, version 0.7.0 counted 59,794 tokens. Running the Gemma 4 reference tokenizer on the message bodies gave 59,608, a 0.31% difference. Counting raw page text including accessibility labels gave 71,237. A development build missed 249 prompts because Gemini gave screen readers a separate copy. The current filter counts the rendered lines once. The comparison checks consistency on a single page and cannot detect all extraction errors.
 
 Another layout loaded only a small fraction of that conversation. The meter now hides its percentage when it detects empty Gemini turns. The [browser tests](../tests/extension.cjs) check this behavior and use synthetic pages for all three sites. Signed-in conversations and provider-side totals were not tested.
 
@@ -43,5 +57,7 @@ Use Node.js 22+ and Python 3.10+. Keep the downloads in a separate folder called
 python -m pip install tokenizers==1.0.1 tiktoken==0.14.0
 python tools/benchmark.py data
 ```
+
+With [Playwright installed](../CONTRIBUTING.md#run-the-tests), run `node tools/replay.cjs data` for the browser comparison. Pass an unpacked extension directory as a second argument to test a particular build. The replay exits with an error if a reference total differs by more than 15% or the repeated count fails to scale.
 
 To regenerate the bundled Gemma vocabulary, run `python tools/prepare-gemini.py data/gemma4.json`. The script verifies the source hash and keeps the alphabet and ordered merge outputs. The [Google model files](https://huggingface.co/google/gemma-4-E4B-it/tree/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c) are distributed under [Apache 2.0](../vendor/gemma4.LICENSE).
